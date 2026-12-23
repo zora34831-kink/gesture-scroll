@@ -194,7 +194,16 @@ class HandTrackingService : LifecycleService() {
         // Only accept the two requested signs:
         // ☝️ index finger = previous video (swipe down)
         // ✌️ index + middle fingers = next video (swipe up)
+        val thumbTip = hand[4]
+        val thumbJoint = hand[3]
+        val thumbMcp = hand[2]
+        val thumbUp = thumbTip.y() < thumbJoint.y() &&
+            hypot((thumbTip.x() - wrist.x()).toDouble(), (thumbTip.y() - wrist.y()).toDouble()) >
+            hypot((thumbJoint.x() - wrist.x()).toDouble(), (thumbJoint.y() - wrist.y()).toDouble()) * 1.18 &&
+            thumbTip.y() < thumbMcp.y()
+
         val pose = when {
+            thumbUp && !extended[0] && !extended[1] && !extended[2] && !extended[3] -> 3
             extended[0] && !extended[1] && !extended[2] && !extended[3] -> 1
             extended[0] && extended[1] && !extended[2] && !extended[3] -> 2
             else -> 0
@@ -219,7 +228,11 @@ class HandTrackingService : LifecycleService() {
             poseFrames = 1
         }
 
-        val label = if (pose == 2) "GS · ✌ NEXT" else "GS · ☝ PREV"
+        val label = when (pose) {
+            3 -> "GS · 👍 LIKE"
+            2 -> "GS · ✌ NEXT"
+            else -> "GS · ☝ PREV"
+        }
         if (poseFrames < 6) {
             updateBubbleText("GS · READY")
             return
@@ -230,8 +243,12 @@ class HandTrackingService : LifecycleService() {
             if (accessibility == null) {
                 updateBubbleText("GS · NO ACCESS")
             } else {
-                // Feed/video next is an upward swipe; previous is a downward swipe.
-                val dispatched = accessibility.scrollContent(swipeUp = pose == 2)
+                // 👍 performs a double tap; ☝/✌ navigate to previous/next video.
+                val dispatched = when (pose) {
+                    3 -> accessibility.likeContent()
+                    2 -> accessibility.scrollContent(swipeUp = true)
+                    else -> accessibility.scrollContent(swipeUp = false)
+                }
                 updateBubbleText(if (dispatched) label else "GS · ERROR")
             }
             lastSwipeAt = SystemClock.elapsedRealtime()
