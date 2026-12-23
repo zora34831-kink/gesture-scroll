@@ -12,10 +12,13 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.core.app.ActivityCompat
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 
 class MainActivity : ComponentActivity() {
+    private val cameraPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) requestStart() else status.text = "Status: izin kamera belum diberikan"
+    }
     private lateinit var status: TextView
     private lateinit var overlayStatus: TextView
     private lateinit var accessibilityStatus: TextView
@@ -117,7 +120,7 @@ class MainActivity : ComponentActivity() {
 
     private fun requestStart() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), REQUEST_CAMERA)
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
@@ -129,15 +132,6 @@ class MainActivity : ComponentActivity() {
         status.text = "Status: kamera sedang diaktifkan"
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_CAMERA && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            requestStart()
-        } else {
-            status.text = "Status: izin kamera belum diberikan"
-        }
-    }
-
     private fun refreshStatus() {
         status.text = if (HandTrackingService.instance != null) "Status: layanan aktif" else "Status: belum aktif"
         overlayStatus.text = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this))
@@ -146,7 +140,4 @@ class MainActivity : ComponentActivity() {
             "Izin aksesibilitas: aktif" else "Izin aksesibilitas: belum aktif"
     }
 
-    companion object {
-        private const val REQUEST_CAMERA = 41
-    }
 }
