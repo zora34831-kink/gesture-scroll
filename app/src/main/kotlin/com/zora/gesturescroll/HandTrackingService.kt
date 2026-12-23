@@ -42,14 +42,11 @@ class HandTrackingService : LifecycleService() {
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var enabled = true
     private var armed = false
-    private var previousY: Float? = null
-    private var anchorY: Float? = null
     private var lastSwipeAt = 0L
-    private var openFrames = 0
-    private var closedFrames = 0
-    private var candidateDirection = 0
-    private var candidateFrames = 0
-    private var gestureLatched = false
+    private var candidatePose = 0
+    private var poseFrames = 0
+    private var neutralFrames = 0
+    private var poseLatched = false
     private var cameraBound = false
 
     override fun onCreate() {
@@ -74,8 +71,7 @@ class HandTrackingService : LifecycleService() {
             ACTION_TOGGLE -> {
                 enabled = !enabled
                 armed = false
-                previousY = null
-                anchorY = null
+                resetGestureState()
                 updateBubble()
             }
         }
@@ -124,8 +120,7 @@ class HandTrackingService : LifecycleService() {
                 analysis.setAnalyzer(cameraExecutor) { proxy ->
                     try {
                         if (!enabled) {
-                            previousY = null
-                            anchorY = null
+                            resetGestureState()
                             return@setAnalyzer
                         }
                         val plane = proxy.planes[0]
@@ -150,8 +145,7 @@ class HandTrackingService : LifecycleService() {
                             upright.recycle()
                         }
                     } catch (_: Exception) {
-                        previousY = null
-                        anchorY = null
+                        resetGestureState()
                     } finally {
                         proxy.close()
                     }
@@ -165,121 +159,85 @@ class HandTrackingService : LifecycleService() {
         }, ContextCompat.getMainExecutor(this))
     }
 
+    private fun resetGestureState() {
+        candidatePose = 0
+        poseFrames = 0
+        neutralFrames = 0
+        poseLatched = false
+    }
+
     private fun handleResult(result: HandLandmarkerResult) {
         if (!enabled) return
 
         if (result.landmarks().isEmpty()) {
-            openFrames = 0
-            candidateFrames = 0
-            closedFrames++
-            if (closedFrames >= 6) {
-                armed = false
-                previousY = null
-                anchorY = null
-                gestureLatched = false
-                updateBubbleText("GS · PAUSE")
+            neutralFrames++
+            poseFrames = 0
+            candidatePose = 0
+            if (neutralFrames >= 5) {
+                poseLatched = false
+                updateBubbleText("GS · READY")
             }
             return
         }
 
+        neutralFrames = 0
         val hand = result.landmarks()[0]
         val wrist = hand[0]
-        val wristY = wrist.y()
         val fingerPairs = listOf(8 to 6, 12 to 10, 16 to 14, 20 to 18)
-        val extended = fingerPairs.count { (tip, joint) ->
+        val extended = fingerPairs.map { (tip, joint) ->
             val tipPoint = hand[tip]
             val jointPoint = hand[joint]
             hypot((tipPoint.x() - wrist.x()).toDouble(), (tipPoint.y() - wrist.y()).toDouble()) >
                 hypot((jointPoint.x() - wrist.x()).toDouble(), (jointPoint.y() - wrist.y()).toDouble()) * 1.12
         }
 
-        // Hysteresis: ignore ambiguous two-finger frames and require several
-        // consecutive frames before arming/disarming the gesture detector.
-        if (extended <= 1) {
-            closedFrames++
-            openFrames = 0
-            candidateFrames = 0
-            if (closedFrames >= 5) {
-                armed = false
-                previousY = null
-                anchorY = null
-                gestureLatched = false
-                updateBubbleText("GS · PAUSE")
+        // Only accept the two requested signs:
+        // ☝️ index finger = previous video (swipe down)
+        // ✌️ index + middle fingers = next video (swipe up)
+        val pose = when {
+            extended[0] && !extended[1] && !extended[2] && !extended[3] -> 1
+            extended[0] && extended[1] && !extended[2] && !extended[3] -> 2
+            else -> 0
+        }
+
+        if (pose == 0) {
+            candidatePose = 0
+            poseFrames = 0
+            neutralFrames++
+            if (neutralFrames >= 4) {
+                poseLatched = false
+                updateBubbleText("GS · READY")
             }
             return
         }
 
-        if (extended == 2) {
-            // Keep the last stable state instead of flickering READY/PAUSE.
-            return
+        neutralFrames = 0
+        if (pose == candidatePose) {
+            poseFrames++
+        } else {
+            candidatePose = pose
+            poseFrames = 1
         }
 
-        closedFrames = 0
-        openFrames++
-        if (openFrames < 4) {
+        val label = if (pose == 2) "GS · ✌ NEXT" else "GS · ☝ PREV"
+        if (poseFrames < 6) {
             updateBubbleText("GS · READY")
             return
         }
 
-        val oldFiltered = previousY
-        val filteredY = if (oldFiltered == null) wristY else oldFiltered * 0.72f + wristY * 0.28f
-        previousY = filteredY
-
-        if (!armed) {
-            armed = true
-            anchorY = filteredY
-            gestureLatched = false
-            candidateFrames = 0
-            updateBubbleText("GS · ON")
-            return
-        }
-
-        val anchor = anchorY ?: filteredY.also { anchorY = it }
-        val movement = filteredY - anchor
-        val magnitude = abs(movement)
-
-        // A completed swipe must return near its starting point before another
-        // swipe can fire. This prevents repeated commands while the hand stays
-        // at the top or bottom of the camera frame.
-        if (gestureLatched) {
-            if (magnitude < 0.025f) {
-                gestureLatched = false
-                candidateFrames = 0
-                candidateDirection = 0
-            }
-            updateBubbleText("GS · ON")
-            return
-        }
-
-        if (magnitude < 0.065f) {
-            candidateFrames = 0
-            candidateDirection = 0
-            updateBubbleText("GS · ON")
-            return
-        }
-
-        val direction = if (movement < 0f) -1 else 1
-        if (direction == candidateDirection) {
-            candidateFrames++
-        } else {
-            candidateDirection = direction
-            candidateFrames = 1
-        }
-
-        val now = SystemClock.elapsedRealtime()
-        if (candidateFrames >= 3 && now - lastSwipeAt >= 900L) {
+        if (!poseLatched && SystemClock.elapsedRealtime() - lastSwipeAt >= 850L) {
             val accessibility = GestureAccessibilityService.instance
             if (accessibility == null) {
                 updateBubbleText("GS · NO ACCESS")
             } else {
-                val dispatched = accessibility.scrollContent(swipeUp = direction < 0)
-                updateBubbleText(if (dispatched) "GS · SWIPE" else "GS · ERROR")
+                // Feed/video next is an upward swipe; previous is a downward swipe.
+                val dispatched = accessibility.scrollContent(swipeUp = pose == 2)
+                updateBubbleText(if (dispatched) label else "GS · ERROR")
             }
-            lastSwipeAt = now
-            gestureLatched = true
-            candidateFrames = 0
-        } else {
-            updateBubbleText("GS · ON")
+            lastSwipeAt = SystemClock.elapsedRealtime()
+            poseLatched = true
+        } else if (poseLatched) {
+            updateBubbleText(label)
         }
     }
 
@@ -337,13 +295,7 @@ class HandTrackingService : LifecycleService() {
                 MotionEvent.ACTION_UP -> {
                     if (!dragged) {
                         enabled = !enabled
-                        armed = false
-                        previousY = null
-                        anchorY = null
-                        openFrames = 0
-                        closedFrames = 0
-                        candidateFrames = 0
-                        gestureLatched = false
+                        resetGestureState()
                         updateBubble()
                     }
                     true
