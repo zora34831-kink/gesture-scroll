@@ -45,6 +45,11 @@ class HandTrackingService : LifecycleService() {
     private var previousY: Float? = null
     private var anchorY: Float? = null
     private var lastSwipeAt = 0L
+    private var openFrames = 0
+    private var closedFrames = 0
+    private var candidateDirection = 0
+    private var candidateFrames = 0
+    private var gestureLatched = false
     private var cameraBound = false
 
     override fun onCreate() {
@@ -161,10 +166,22 @@ class HandTrackingService : LifecycleService() {
     }
 
     private fun handleResult(result: HandLandmarkerResult) {
-        if (!enabled || result.landmarks().isEmpty()) {
-            previousY = null
+        if (!enabled) return
+
+        if (result.landmarks().isEmpty()) {
+            openFrames = 0
+            candidateFrames = 0
+            closedFrames++
+            if (closedFrames >= 6) {
+                armed = false
+                previousY = null
+                anchorY = null
+                gestureLatched = false
+                updateBubbleText("GS · PAUSE")
+            }
             return
         }
+
         val hand = result.landmarks()[0]
         val wrist = hand[0]
         val wristY = wrist.y()
@@ -176,31 +193,92 @@ class HandTrackingService : LifecycleService() {
                 hypot((jointPoint.x() - wrist.x()).toDouble(), (jointPoint.y() - wrist.y()).toDouble()) * 1.12
         }
 
+        // Hysteresis: ignore ambiguous two-finger frames and require several
+        // consecutive frames before arming/disarming the gesture detector.
         if (extended <= 1) {
-            armed = false
-            previousY = null
-            anchorY = null
-            updateBubbleText("GS · PAUSE")
+            closedFrames++
+            openFrames = 0
+            candidateFrames = 0
+            if (closedFrames >= 5) {
+                armed = false
+                previousY = null
+                anchorY = null
+                gestureLatched = false
+                updateBubbleText("GS · PAUSE")
+            }
             return
         }
-        if (extended >= 3) {
-            val oldFiltered = previousY
-            val filteredY = if (oldFiltered == null) wristY else oldFiltered * 0.65f + wristY * 0.35f
-            previousY = filteredY
-            if (!armed) {
-                armed = true
-                anchorY = filteredY
-                updateBubbleText("GS · READY")
-                return
+
+        if (extended == 2) {
+            // Keep the last stable state instead of flickering READY/PAUSE.
+            return
+        }
+
+        closedFrames = 0
+        openFrames++
+        if (openFrames < 4) {
+            updateBubbleText("GS · READY")
+            return
+        }
+
+        val oldFiltered = previousY
+        val filteredY = if (oldFiltered == null) wristY else oldFiltered * 0.72f + wristY * 0.28f
+        previousY = filteredY
+
+        if (!armed) {
+            armed = true
+            anchorY = filteredY
+            gestureLatched = false
+            candidateFrames = 0
+            updateBubbleText("GS · ON")
+            return
+        }
+
+        val anchor = anchorY ?: filteredY.also { anchorY = it }
+        val movement = filteredY - anchor
+        val magnitude = abs(movement)
+
+        // A completed swipe must return near its starting point before another
+        // swipe can fire. This prevents repeated commands while the hand stays
+        // at the top or bottom of the camera frame.
+        if (gestureLatched) {
+            if (magnitude < 0.025f) {
+                gestureLatched = false
+                candidateFrames = 0
+                candidateDirection = 0
             }
-            val anchor = anchorY ?: filteredY.also { anchorY = it }
-            val movement = filteredY - anchor
-            val now = SystemClock.elapsedRealtime()
-            if (abs(movement) >= 0.045f && now - lastSwipeAt >= 650L) {
-                lastSwipeAt = now
-                anchorY = filteredY
-                GestureAccessibilityService.instance?.scrollContent(swipeUp = movement < 0f)
+            updateBubbleText("GS · ON")
+            return
+        }
+
+        if (magnitude < 0.065f) {
+            candidateFrames = 0
+            candidateDirection = 0
+            updateBubbleText("GS · ON")
+            return
+        }
+
+        val direction = if (movement < 0f) -1 else 1
+        if (direction == candidateDirection) {
+            candidateFrames++
+        } else {
+            candidateDirection = direction
+            candidateFrames = 1
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        if (candidateFrames >= 3 && now - lastSwipeAt >= 900L) {
+            val accessibility = GestureAccessibilityService.instance
+            if (accessibility == null) {
+                updateBubbleText("GS · NO ACCESS")
+            } else {
+                val dispatched = accessibility.scrollContent(swipeUp = direction < 0)
+                updateBubbleText(if (dispatched) "GS · SWIPE" else "GS · ERROR")
             }
+            lastSwipeAt = now
+            gestureLatched = true
+            candidateFrames = 0
+        } else {
             updateBubbleText("GS · ON")
         }
     }
@@ -261,6 +339,11 @@ class HandTrackingService : LifecycleService() {
                         enabled = !enabled
                         armed = false
                         previousY = null
+                        anchorY = null
+                        openFrames = 0
+                        closedFrames = 0
+                        candidateFrames = 0
+                        gestureLatched = false
                         updateBubble()
                     }
                     true
@@ -282,9 +365,11 @@ class HandTrackingService : LifecycleService() {
 
     private fun updateBubbleText(value: String) {
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-            bubble?.text = value
+            if (bubble?.text?.toString() != value) bubble?.text = value
         } else {
-            android.os.Handler(mainLooper).post { bubble?.text = value }
+            android.os.Handler(mainLooper).post {
+                if (bubble?.text?.toString() != value) bubble?.text = value
+            }
         }
     }
 
