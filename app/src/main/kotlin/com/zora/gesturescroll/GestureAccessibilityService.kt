@@ -16,8 +16,8 @@ class GestureAccessibilityService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     // swipeUp=true moves the feed forward (next video); false moves to previous video.
-    fun scrollContent(swipeUp: Boolean) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+    fun scrollContent(swipeUp: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
         val metrics = resources.displayMetrics
         val x = metrics.widthPixels * 0.5f
         val top = metrics.heightPixels * 0.24f
@@ -34,7 +34,7 @@ class GestureAccessibilityService : AccessibilityService() {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 420))
             .build()
-        dispatchGesture(gesture, null, null)
+        return dispatchGesture(gesture, null, null)
     }
 
     override fun onDestroy() {
