@@ -3,197 +3,150 @@ package com.zora.gesturescroll
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import com.google.mediapipe.framework.image.BitmapImageBuilder
-import com.google.mediapipe.tasks.core.BaseOptions
-import com.google.mediapipe.tasks.vision.core.RunningMode
-import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
-import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult
-import java.util.concurrent.Executors
-import kotlin.math.hypot
 
 class MainActivity : ComponentActivity() {
-    private lateinit var previewView: PreviewView
     private lateinit var status: TextView
-    private lateinit var landmarker: HandLandmarker
-    private val cameraExecutor = Executors.newSingleThreadExecutor()
-    private var lastWristY: Float? = null
-    private var lastActionAt = 0L
-    private var trackingEnabled = false
-    private var scrollSpeed = 380L
+    private lateinit var overlayStatus: TextView
+    private lateinit var accessibilityStatus: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildInterface()
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            startCameraAndTracker()
-        } else {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 41)
-        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshStatus()
     }
 
     private fun buildInterface() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 28, 24, 24)
-            setBackgroundColor(0xFFF5F7FA.toInt())
+            setPadding(24, 30, 24, 24)
+            setBackgroundColor(0xFFF4F6F8.toInt())
         }
-        val heading = TextView(this).apply {
+        val title = TextView(this).apply {
             text = "Gesture Scroll"
-            textSize = 28f
+            textSize = 29f
             setTextColor(0xFF17212B.toInt())
-            gravity = Gravity.CENTER_VERTICAL
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         }
         val subtitle = TextView(this).apply {
-            text = "Kontrol scroll dengan gerakan tangan"
+            text = "Kontrol scroll di aplikasi lain dengan gerakan tangan."
             textSize = 14f
             setTextColor(0xFF687482.toInt())
-            setPadding(0, 4, 0, 18)
+            setPadding(0, 6, 0, 22)
         }
-        previewView = PreviewView(this).apply {
-            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-        }
-        val previewCard = LinearLayout(this).apply {
+        val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(3, 3, 3, 3)
-            setBackgroundColor(0xFFFFFFFF.toInt())
-            addView(previewView, LinearLayout.LayoutParams(-1, 0, 1f))
-        }
-        status = TextView(this).apply {
-            text = "Menyiapkan kamera..."
-            textSize = 14f
-            setTextColor(0xFF354252.toInt())
-            setPadding(0, 16, 0, 12)
-        }
-        val start = Button(this).apply {
-            text = "Mulai kontrol tangan"
-            setOnClickListener {
-                trackingEnabled = true
-                status.text = "Kontrol aktif — gerakkan tangan naik/turun"
+            setPadding(18, 18, 18, 18)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xFFFFFFFF.toInt())
+                cornerRadius = 28f
+                setStroke(1, 0xFFE1E6EB.toInt())
             }
         }
-        val stop = Button(this).apply {
-            text = "Jeda"
-            setOnClickListener {
-                trackingEnabled = false
-                status.text = "Kontrol dijeda"
-            }
+        status = makeStatus("Status: belum aktif")
+        overlayStatus = makeStatus("Izin jendela mengambang: periksa")
+        accessibilityStatus = makeStatus("Izin aksesibilitas: periksa")
+        panel.addView(status)
+        panel.addView(overlayStatus)
+        panel.addView(accessibilityStatus)
+
+        val start = makeButton("Aktifkan kontrol tangan") { requestStart() }
+        val stop = makeButton("Matikan kontrol") {
+            stopService(Intent(this, HandTrackingService::class.java))
+            refreshStatus()
         }
-        val access = Button(this).apply {
-            text = "Aktifkan izin scroll lintas aplikasi"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        val overlay = makeButton("Izinkan gelembung mengambang") {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            } else refreshStatus()
         }
-        root.addView(heading)
+        val accessibility = makeButton("Aktifkan izin scroll lintas aplikasi") {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+
+        root.addView(title)
         root.addView(subtitle)
-        root.addView(previewCard, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(status)
+        root.addView(panel, LinearLayout.LayoutParams(-1, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addSpace(root, 18)
         root.addView(start)
         root.addView(stop)
-        root.addView(access)
+        root.addView(overlay)
+        root.addView(accessibility)
+        addSpace(root, 14)
+        val instructions = TextView(this).apply {
+            text = "Cara pakai\n1. Izinkan kamera dan gelembung mengambang.\n2. Aktifkan layanan Gesture Scroll di menu Aksesibilitas.\n3. Tekan Aktifkan kontrol tangan.\n4. Pindah ke aplikasi lain. Tunjukkan telapak tangan terbuka, lalu gerakkan tangan naik/turun. Kepalkan tangan untuk jeda.\n\nGelembung GS dapat digeser dan diketuk untuk menjeda atau melanjutkan."
+            textSize = 13f
+            setTextColor(0xFF596675.toInt())
+            setLineSpacing(5f, 1f)
+        }
+        root.addView(instructions)
         setContentView(root)
     }
 
-    private fun startCameraAndTracker() {
-        try {
-            val options = HandLandmarker.HandLandmarkerOptions.builder()
-                .setBaseOptions(BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build())
-                .setRunningMode(RunningMode.LIVE_STREAM)
-                .setNumHands(1)
-                .setResultListener { result, _ -> onHandResult(result) }
-                .setErrorListener { error -> runOnUiThread { status.text = "Deteksi tangan: ${error.message}" } }
-                .build()
-            landmarker = HandLandmarker.createFromOptions(this, options)
-        } catch (error: Exception) {
-            status.text = "Model tangan gagal dimuat: ${error.message}"
-            return
-        }
-
-        val providerFuture = ProcessCameraProvider.getInstance(this)
-        providerFuture.addListener({
-            val provider = providerFuture.get()
-            val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
-            val analysis = ImageAnalysis.Builder()
-                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                .build()
-            analysis.setAnalyzer(cameraExecutor) { proxy ->
-                try {
-                    val plane = proxy.planes[0].buffer
-                    val bitmap = Bitmap.createBitmap(proxy.width, proxy.height, Bitmap.Config.ARGB_8888)
-                    bitmap.copyPixelsFromBuffer(plane)
-                    val mpImage = BitmapImageBuilder(bitmap).build()
-                    landmarker.detectAsync(mpImage, SystemClock.uptimeMillis())
-                } catch (_: Exception) {
-                } finally {
-                    proxy.close()
-                }
-            }
-            try {
-                provider.unbindAll()
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, preview, analysis)
-                status.text = "Kamera siap — tekan Mulai kontrol tangan"
-            } catch (error: Exception) {
-                status.text = "Kamera tidak dapat dimulai: ${error.message}"
-            }
-        }, ContextCompat.getMainExecutor(this))
+    private fun makeStatus(value: String) = TextView(this).apply {
+        text = value
+        textSize = 13f
+        setTextColor(0xFF44515F.toInt())
+        setPadding(0, 0, 0, 10)
     }
 
-    private fun onHandResult(result: HandLandmarkerResult) {
-        if (result.landmarks().isEmpty()) {
-            lastWristY = null
+    private fun makeButton(label: String, action: () -> Unit) = Button(this).apply {
+        text = label
+        isAllCaps = false
+        textSize = 14f
+        setOnClickListener { action() }
+    }
+
+    private fun addSpace(parent: LinearLayout, dp: Int) {
+        parent.addView(TextView(this), LinearLayout.LayoutParams(1, (dp * resources.displayMetrics.density).toInt()))
+    }
+
+    private fun requestStart() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), REQUEST_CAMERA)
             return
         }
-        val hand = result.landmarks()[0]
-        val wrist = hand[0]
-        val wristY = wrist.y()
-        val fist = listOf(8 to 5, 12 to 9, 16 to 13, 20 to 17).all { (tip, base) ->
-            val a = hand[tip]; val b = hand[base]
-            hypot((a.x() - b.x()).toDouble(), (a.y() - b.y()).toDouble()) < 0.105
-        }
-        if (!trackingEnabled) return
-        if (fist) {
-            runOnUiThread { status.text = "Kepalan tangan terdeteksi — jeda" }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             return
         }
-        val previous = lastWristY
-        lastWristY = wristY
-        if (previous == null) return
-        val delta = wristY - previous
-        val now = SystemClock.elapsedRealtime()
-        if (kotlin.math.abs(delta) > 0.018f && now - lastActionAt > 700) {
-            lastActionAt = now
-            val scrollDown = delta < 0f
-            GestureAccessibilityService.instance?.scrollContent(scrollDown)
-            runOnUiThread {
-                status.text = if (scrollDown) "Gerakan naik — scroll ke bawah" else "Gerakan turun — scroll ke atas"
-            }
-        }
+        val intent = Intent(this, HandTrackingService::class.java)
+        ContextCompat.startForegroundService(this, intent)
+        status.text = "Status: kamera sedang diaktifkan"
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 41 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startCameraAndTracker()
-        else status.text = "Izin kamera diperlukan untuk mendeteksi tangan"
+        if (requestCode == REQUEST_CAMERA && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            requestStart()
+        } else {
+            status.text = "Status: izin kamera belum diberikan"
+        }
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        if (::landmarker.isInitialized) landmarker.close()
-        cameraExecutor.shutdown()
+    private fun refreshStatus() {
+        status.text = if (HandTrackingService.instance != null) "Status: layanan aktif" else "Status: belum aktif"
+        overlayStatus.text = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this))
+            "Izin jendela mengambang: aktif" else "Izin jendela mengambang: belum aktif"
+        accessibilityStatus.text = if (GestureAccessibilityService.instance != null)
+            "Izin aksesibilitas: aktif" else "Izin aksesibilitas: belum aktif"
+    }
+
+    companion object {
+        private const val REQUEST_CAMERA = 41
     }
 }
