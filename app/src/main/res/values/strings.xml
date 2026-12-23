@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Gesture Scroll</string>
+    <string name="accessibility_description">Allows Gesture Scroll to perform scroll gestures in other apps when you activate hand control.</string>
+</resources>
