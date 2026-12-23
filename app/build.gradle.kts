@@ -1,3 +1,5 @@
+import java.net.URL
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -46,11 +48,10 @@ val downloadHandModel by tasks.registering {
     doLast {
         if (!model.exists() || model.length() < 1_000_000L) {
             model.parentFile.mkdirs()
-            val modelUrl = java.net.URL("https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task")
-            modelUrl.openConnection().apply {
-                connectTimeout = 30000
-                readTimeout = 60000
-            }.getInputStream().use { input ->
+            val connection = URL("https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task").openConnection()
+            connection.setConnectTimeout(30000)
+            connection.setReadTimeout(60000)
+            connection.getInputStream().use { input ->
                 model.outputStream().use { output -> input.copyTo(output) }
             }
         }
