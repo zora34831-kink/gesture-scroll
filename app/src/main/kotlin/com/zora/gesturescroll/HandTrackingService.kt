@@ -48,6 +48,7 @@ class HandTrackingService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         createNotificationChannel()
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -283,7 +284,7 @@ class HandTrackingService : LifecycleService() {
         cameraExecutor.shutdown()
         landmarker?.close()
         super.onDestroy()
-        instance = null
+        if (instance === this) instance = null
     }
 
     override fun onBind(intent: Intent): IBinder? = super.onBind(intent)
