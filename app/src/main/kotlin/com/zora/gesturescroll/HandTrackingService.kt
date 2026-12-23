@@ -43,6 +43,7 @@ class HandTrackingService : LifecycleService() {
     private var enabled = true
     private var armed = false
     private var previousY: Float? = null
+    private var anchorY: Float? = null
     private var lastSwipeAt = 0L
     private var cameraBound = false
 
@@ -69,6 +70,7 @@ class HandTrackingService : LifecycleService() {
                 enabled = !enabled
                 armed = false
                 previousY = null
+                anchorY = null
                 updateBubble()
             }
         }
@@ -118,6 +120,7 @@ class HandTrackingService : LifecycleService() {
                     try {
                         if (!enabled) {
                             previousY = null
+                            anchorY = null
                             return@setAnalyzer
                         }
                         val plane = proxy.planes[0]
@@ -143,6 +146,7 @@ class HandTrackingService : LifecycleService() {
                         }
                     } catch (_: Exception) {
                         previousY = null
+                        anchorY = null
                     } finally {
                         proxy.close()
                     }
@@ -174,20 +178,28 @@ class HandTrackingService : LifecycleService() {
 
         if (extended <= 1) {
             armed = false
-            previousY = wristY
+            previousY = null
+            anchorY = null
             updateBubbleText("GS · PAUSE")
             return
         }
         if (extended >= 3) {
-            armed = true
-            val oldY = previousY
-            previousY = wristY
-            if (!armed || oldY == null) return
-            val delta = wristY - oldY
+            val oldFiltered = previousY
+            val filteredY = if (oldFiltered == null) wristY else oldFiltered * 0.65f + wristY * 0.35f
+            previousY = filteredY
+            if (!armed) {
+                armed = true
+                anchorY = filteredY
+                updateBubbleText("GS · READY")
+                return
+            }
+            val anchor = anchorY ?: filteredY.also { anchorY = it }
+            val movement = filteredY - anchor
             val now = SystemClock.elapsedRealtime()
-            if (abs(delta) > 0.012f && now - lastSwipeAt > 520L) {
+            if (abs(movement) >= 0.045f && now - lastSwipeAt >= 650L) {
                 lastSwipeAt = now
-                GestureAccessibilityService.instance?.scrollContent(delta < 0f)
+                anchorY = filteredY
+                GestureAccessibilityService.instance?.scrollContent(swipeUp = movement < 0f)
             }
             updateBubbleText("GS · ON")
         }
