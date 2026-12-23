@@ -97,7 +97,10 @@ class MainActivity : ComponentActivity() {
         val accessibility = makeButton("Aktifkan izin scroll lintas aplikasi") {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        voiceButton = makeButton("🎙  Aktifkan Voice Scroll") { toggleVoiceRecognition() }
+        voiceButton = makeButton("Mulai Voice Scroll") { toggleVoiceRecognition() }.apply {
+            setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_btn_speak_now, 0, 0, 0)
+            compoundDrawablePadding = 10
+        }
 
         root.addView(title)
         root.addView(subtitle)
@@ -237,7 +240,7 @@ class MainActivity : ComponentActivity() {
             speechRecognizer?.destroy()
         } catch (_: Exception) { }
         speechRecognizer = null
-        voiceButton.text = "🎙  Aktifkan Voice Scroll"
+        voiceButton.text = "Mulai Voice Scroll"
         voiceStatus.text = "Voice Scroll: mati"
     }
 
